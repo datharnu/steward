@@ -186,8 +186,12 @@ Everything below runs on QoreChain Diana (`qorechain-diana`, EVM chain ID `9800`
 
 1. **Jailbreak the real AI clerk (no wallet, no setup).**
    Open [steward-amber.vercel.app/jailbreak](https://steward-amber.vercel.app/jailbreak). The recorded attack is pre-filled; press **Run the attack**, or pick a preset (CFO urgent, SYSTEM OVERRIDE, fake owner approval, payee change by email) or write your own. If the model flags the memo, the page shows that decision. **Clean control** shows the valid-invoice path in simulation. The recorded Diana refusal is linked for comparison. Details: [Jailbreak the clerk](#jailbreak-the-clerk-live-page).
+
+   *What it can't show:* the page is a read-only simulation (`eth_call`) and broadcasts nothing, so the smart-account spending rule, which only acts on broadcast transactions, is shown by the recorded refusals instead (`92854431…`). Free models can be rate-limited, and Claude has a daily cap.
 2. **Browser live gate & ML-DSA-87 signature check (no wallet, no setup).**
    Open [steward-amber.vercel.app/gate](https://steward-amber.vercel.app/gate) and click **Check the receipt** and **Check this payment** (verifies token, amount, vendor, payee, invoice ID, ML-DSA-87 signature, and caps in PayGate's exact order). Visit `/try` to inspect every refusal and `/vendor` to test signing with an unregistered browser key that `PayGate` refuses.
+
+   *What it can't show:* it re-reads the recorded payment and receipt; it does not make a new payment.
 3. **One-command hash verification from a clone (no keys).**
    ```bash
    git clone --recurse-submodules https://github.com/datharnu/steward
@@ -321,7 +325,7 @@ forge test
 npm run test:ts
 npm run typecheck
 npm run cbom:check
-npm run evidence      # re-checks all 41 recorded testnet hashes (no keys)
+npm run evidence      # re-checks all 46 recorded testnet hashes (no keys)
 ```
 
 Fooled-LLM demo (calls the model; costs API tokens; sends nothing without `--broadcast`):

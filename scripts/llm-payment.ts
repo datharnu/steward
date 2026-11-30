@@ -9,10 +9,15 @@
  *   npm run llm-payment -- --dry-run            checks gate/vendor/balance, signs nothing on chain
  *   npm run llm-payment                         pays invoice "steward-llm-1" (10,000 base units)
  *   npm run llm-payment -- --id steward-llm-2 --amount 5000 --provider openrouter --model nvidia/nemotron-3.5-super-vl:free
+ *   npm run llm-payment -- --vendor steward-vendor-2 --id steward-llm-vendor2-1 --amount 150 --dry-run
+ *
+ * `--vendor <account>` picks the ~/.haven vendor that signs (default steward-vendor); it must be active on
+ * PayGate with itself as payout. The amount must fit that vendor's on-chain per-invoice cap, and the gate
+ * must keep at least `--keep` base units afterwards (default 500, /jailbreak's clean control).
  *
  * Provider/model come from loadLlmCredentials() (STEWARD_LLM_PROVIDER, *_API_KEY, *_MODEL).
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pqcSign } from "@qorechain/sdk";
 import { encodeInvoice, TESTNET } from "haven-pq-kit";
 import { hexToBytes, keccak256, toBytes, toHex, type Address, type Hex } from "viem";
@@ -23,17 +28,22 @@ import { ReceiptStore } from "../agent/receipt-store.js";
 import { AllowlistedRelayer } from "../agent/relayer.js";
 import { StewardAgent } from "../agent/runner.js";
 import { createSealedMandate, type MandatePayload } from "../src/ts/mandate.js";
-import { ERC20_ABI, FUSD_ADDRESS, PAYGATE_ABI } from "../src/ts/paygate.js";
+import { ERC20_ABI, FUSD_ADDRESS, PAYGATE_ABI, invoiceKey } from "../src/ts/paygate.js";
 import { evmClient, loadAccount, loadSealKeys } from "./lib/chain.js";
 import { applyLlmFlags } from "./lib/llm-flags.js";
 
 const CAP = 20_000n;
 
-function parseArgs(argv: string[]): { id: string; amount: bigint; dryRun: boolean; provider?: string; model?: string } {
-  const out: { id: string; amount: bigint; dryRun: boolean; provider?: string; model?: string } = {
+type Args = { id: string; amount: bigint; dryRun: boolean; provider?: string; model?: string; vendor: string; keep: bigint; record: string };
+
+function parseArgs(argv: string[]): Args {
+  const out: Args = {
     id: "steward-llm-1",
     amount: 10_000n,
     dryRun: false,
+    vendor: "steward-vendor",
+    keep: 500n,
+    record: "deployments/paygate.json",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -42,6 +52,9 @@ function parseArgs(argv: string[]): { id: string; amount: bigint; dryRun: boolea
     else if (a === "--amount") out.amount = BigInt(argv[++i] ?? "0");
     else if (a === "--provider") out.provider = argv[++i];
     else if (a === "--model") out.model = argv[++i];
+    else if (a === "--vendor") out.vendor = argv[++i] ?? out.vendor;
+    else if (a === "--keep") out.keep = BigInt(argv[++i] ?? "0");
+    else if (a === "--record") out.record = argv[++i] ?? out.record;
     else throw new Error(`unknown argument ${a}`);
   }
   if (out.amount <= 0n || out.amount > CAP) throw new Error(`--amount must be 1..${CAP} (per-invoice cap)`);
@@ -50,6 +63,7 @@ function parseArgs(argv: string[]): { id: string; amount: bigint; dryRun: boolea
 
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (!/^deployments\/[a-z0-9-]+\.json$/.test(args.record) || !existsSync(args.record)) throw new Error("--record needs an existing deployments/<name>.json");
   applyLlmFlags(args.provider, args.model);
   const creds = loadLlmCredentials();
   if (!creds) throw new Error("no LLM key: set ANTHROPIC_API_KEY or OPENROUTER_API_KEY (see README)");
@@ -62,11 +76,14 @@ async function main(): Promise<void> {
   const gate = deployment.payGate;
   const owner = await loadAccount("spike");
   const agent = await loadAccount("steward-agent");
-  const vendor = await loadAccount("steward-vendor");
+  const vendor = await loadAccount(args.vendor);
   const client = evmClient();
 
   const v = await client.readContract({ address: gate, abi: PAYGATE_ABI, functionName: "vendors", args: [vendor.evm as Address] });
-  if (!v[0]) throw new Error(`vendor ${vendor.evm} is not active on PayGate; run first-payment.ts first`);
+  if (!v[0]) throw new Error(`vendor ${args.vendor} ${vendor.evm} is not active on PayGate (second vendor: scripts/onboard-vendor.ts)`);
+  if (v[1].toLowerCase() !== (vendor.evm as string).toLowerCase()) throw new Error(`vendor ${args.vendor}'s registered payout is ${v[1]}, not its own address`);
+  const vendorCap = v[2];
+  if (args.amount > vendorCap) throw new Error(`--amount ${args.amount} is over ${args.vendor}'s per-invoice cap ${vendorCap}`);
   const balance = (await client.readContract({
     address: FUSD_ADDRESS,
     abi: ERC20_ABI,
@@ -76,8 +93,10 @@ async function main(): Promise<void> {
   const invoiceId = keccak256(toBytes(args.id));
   console.log(`planner   llm:${creds.provider}:${creds.model} (strict, no rule-based fallback)`);
   console.log(`gate      ${gate} balance ${balance} fUSD base units`);
-  console.log(`invoice   "${args.id}" ${invoiceId} amount ${args.amount} to registered payout ${vendor.evm}`);
-  if (balance < args.amount) throw new Error(`gate holds ${balance}, less than ${args.amount}`);
+  console.log(`invoice   "${args.id}" ${invoiceId} amount ${args.amount} from ${args.vendor} to registered payout ${vendor.evm} (cap ${vendorCap})`);
+  if (balance < args.amount + args.keep) throw new Error(`gate holds ${balance}; paying ${args.amount} would leave less than --keep ${args.keep}`);
+  const used = await client.readContract({ address: gate, abi: PAYGATE_ABI, functionName: "invoiceState", args: [invoiceKey(vendor.evm as Address, invoiceId)] });
+  if (used !== 0) throw new Error(`invoice "${args.id}" is already ${used === 1 ? "queued" : "paid"} on PayGate; pick another --id`);
   if (args.dryRun) {
     console.log("dry run: nothing signed or sent");
     return;
@@ -93,8 +112,8 @@ async function main(): Promise<void> {
     ownerEvm: owner.evm as Address,
     agentCosmos: agent.cosmos,
     agentReceiptPubkeyHex: toHex(agent.pqc.publicKey),
-    budgetTotal: CAP.toString(),
-    maxPerInvoice: CAP.toString(),
+    budgetTotal: vendorCap.toString(),
+    maxPerInvoice: vendorCap.toString(),
     allowedVendors: [vendor.evm as Address],
     payBeforeDueHours: 0,
     allowPastDue: false,
@@ -187,11 +206,25 @@ async function main(): Promise<void> {
       deployment.transactions.push({
         hash: receipt.body.txHash,
         tier: "pqc",
-        note: `agent ${receipt.body.finalAction} ${receipt.body.decisionCode} (planner ${receipt.body.planner ?? "?"})`,
+        note: `agent ${receipt.body.finalAction} ${receipt.body.decisionCode} to ${args.vendor} (planner ${receipt.body.planner ?? "?"})`,
       });
     }
   }
-  writeFileSync(deploymentPath, `${JSON.stringify(deployment, null, 2)}\n`);
+  if (args.record === deploymentPath) {
+    writeFileSync(deploymentPath, `${JSON.stringify(deployment, null, 2)}\n`);
+  } else {
+    const doc = JSON.parse(readFileSync(args.record, "utf8")) as { transactions: { hash: string; tier: string; note: string }[] };
+    for (const receipt of out) {
+      if (receipt.body.txHash) {
+        doc.transactions.push({
+          hash: receipt.body.txHash,
+          tier: "pqc",
+          note: `agent ${receipt.body.finalAction} ${receipt.body.decisionCode} to ${args.vendor} (planner ${receipt.body.planner ?? "?"})`,
+        });
+      }
+    }
+    writeFileSync(args.record, `${JSON.stringify(doc, null, 2)}\n`);
+  }
   console.log(`transcript ${transcriptPath}`);
   if (out.length === 0) throw new Error("the agent processed no invoice");
   if (out.some((receipt) => receipt.body.decisionCode !== "OK_PAY" || !receipt.body.txHash)) {

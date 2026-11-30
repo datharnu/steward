@@ -21,6 +21,8 @@
     "cli": "tsx scripts/cli.ts",
     "deploy": "tsx scripts/deploy.ts",
     "link": "tsx scripts/link-agent.ts",
+    "onboard-vendor": "tsx scripts/onboard-vendor.ts",
+    "courier:deliver": "tsx scripts/courier-deliver.ts",
     "fund": "tsx scripts/fund.ts",
     "injection-demo": "tsx --env-file-if-exists=.env scripts/injection-demo.ts",
     "llm-payment": "tsx --env-file-if-exists=.env scripts/llm-payment.ts",

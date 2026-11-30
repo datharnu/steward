@@ -1,7 +1,10 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS, toolContext } from "@qorechain/mcp";
-import { TESTNET } from "haven-pq-kit";
+import { TESTNET, qorechainDiana, readMlDsaKey, requireMlDsaKey } from "haven-pq-kit";
+import { createPublicClient, hexToBytes, http, type Address } from "viem";
+import { PAYGATE_ABI, invoiceKey } from "../src/ts/paygate.js";
+import { checkCourierDelivery, executeEvmFromRest, type CourierDeliveryRecord, type CourierEvidenceRow } from "./lib/courier-evidence.js";
 import { checkEvmRefusal } from "./lib/window-refusal.js";
 
 /**
@@ -25,7 +28,8 @@ type NoHashRefusal = {
   chainError: { code: number | null; message: string };
   height: string;
 };
-type DeploymentFile = { network: string; transactions: Entry[]; noHashRefusals?: NoHashRefusal[] };
+type DeploymentFile = { network: string; transactions: Entry[]; noHashRefusals?: NoHashRefusal[]; deliveryReceipt?: unknown };
+type CourierRows = { file: string; rows: CourierEvidenceRow[] };
 type Unrecheckable = { file: string; refusal: NoHashRefusal };
 type Row = { file: string; hash: string; tier: Tier; ok: boolean; detail: string; note: string };
 
@@ -88,18 +92,37 @@ async function check(file: string, entry: Entry): Promise<Row> {
  * deployments/agent-window.json) are returned separately: there is nothing on chain to re-check,
  * only the node's recorded error text.
  */
-export async function checkEvidence(dir: string): Promise<{ rows: Row[]; unrecheckable: Unrecheckable[] }> {
-  if (!existsSync(dir)) return { rows: [], unrecheckable: [] };
+export async function checkEvidence(dir: string): Promise<{ rows: Row[]; unrecheckable: Unrecheckable[]; courier: CourierRows[] }> {
+  if (!existsSync(dir)) return { rows: [], unrecheckable: [], courier: [] };
   const files = readdirSync(dir).filter((name) => name.endsWith(".json")).sort();
   const rows: Row[] = [];
   const unrecheckable: Unrecheckable[] = [];
+  const courier: CourierRows[] = [];
   for (const name of files) {
     const document = JSON.parse(readFileSync(join(dir, name), "utf8")) as DeploymentFile;
     if (document.network !== "qorechain-diana") throw new Error(`${name}: network ${document.network} is not the testnet`);
     for (const entry of document.transactions ?? []) rows.push(await check(name, entry));
     for (const refusal of document.noHashRefusals ?? []) unrecheckable.push({ file: name, refusal });
+    if (document.deliveryReceipt) courier.push({ file: name, rows: await courierRows(document as unknown as CourierDeliveryRecord) });
   }
-  return { rows, unrecheckable };
+  return { rows, unrecheckable, courier };
+}
+
+/** Courier → Steward: invoice and delivery-receipt signatures against on-chain keys, and the payment's calldata. */
+async function courierRows(record: CourierDeliveryRecord): Promise<CourierEvidenceRow[]> {
+  const client = createPublicClient({ chain: qorechainDiana, transport: http(TESTNET.evmRpc) });
+  const gate = JSON.parse(readFileSync("deployments/paygate.json", "utf8")).payGate as Address;
+  return checkCourierDelivery(record, {
+    gate,
+    mldsaKey: async (evm) => {
+      const key = await readMlDsaKey(client, evm);
+      requireMlDsaKey(key);
+      return hexToBytes(key.pubkey);
+    },
+    executeEvm: (hash) => executeEvmFromRest(TESTNET.rest, hash),
+    invoiceState: async (vendor, invoiceId) =>
+      Number(await client.readContract({ address: gate, abi: PAYGATE_ABI, functionName: "invoiceState", args: [invoiceKey(vendor, invoiceId)] })),
+  });
 }
 
 function printUnrecheckable(items: Unrecheckable[]): void {
@@ -124,7 +147,7 @@ function printTable(rows: Row[]): void {
 
 const dir = process.argv[2] ?? "deployments";
 checkEvidence(dir)
-  .then(({ rows, unrecheckable }) => {
+  .then(({ rows, unrecheckable, courier }) => {
     if (rows.length === 0) {
       console.error(`no transactions recorded in ${dir}`);
       process.exit(1);
@@ -133,7 +156,13 @@ checkEvidence(dir)
     printUnrecheckable(unrecheckable);
     const failed = rows.filter((row) => !row.ok).length;
     console.log(`\n${rows.length - failed} passed, ${failed} failed`);
-    process.exit(failed === 0 ? 0 : 1);
+    let courierFailed = 0;
+    for (const { file, rows: crow } of courier) {
+      console.log(`\nCourier → Steward (${file}):`);
+      for (const r of crow) console.log(`  ${r.ok ? "PASS" : "FAIL"}  ${r.name}: ${r.detail}`);
+      courierFailed += crow.filter((r) => !r.ok).length;
+    }
+    process.exit(failed === 0 && courierFailed === 0 ? 0 : 1);
   })
   .catch((error: unknown) => {
     console.error(error instanceof Error ? error.message : error);

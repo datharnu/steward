@@ -1,4 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   classicalKeyFromPrivate,
   createSiwqMessage,
@@ -15,11 +17,13 @@ import {
   onChainInvoiceState,
   onChainMemoPayments,
   onChainVendorKey,
+  verifyInvoiceOffChain,
 } from "../agent/inbox.js";
-import { createDefaultPlanner } from "../agent/planner.js";
+import { createDefaultPlanner, RuleBasedPlanner } from "../agent/planner.js";
 import { ReceiptStore } from "../agent/receipt-store.js";
 import { AllowlistedRelayer } from "../agent/relayer.js";
-import { StewardAgent } from "../agent/runner.js";
+import { StewardAgent, createChainGateReader } from "../agent/runner.js";
+import { clampDecision } from "../src/ts/policy.js";
 import {
   createSealedMandate,
   type MandatePayload,
@@ -67,6 +71,105 @@ function loadDeployment() {
   };
 }
 
+/**
+ * `run --dry-run`: the same adapter on a temporary copy of the inbox (so nothing is moved), then the
+ * rule planner, the policy on a live read, and an eth_call of the PayGate call from `PayGate.agent()`.
+ * No model call, no transaction, no receipt.
+ */
+async function dryRun(opts: {
+  args: string[];
+  courierDir?: string;
+  dep: { payGate: Address };
+  client: ReturnType<typeof evmClient>;
+  mandate: MandatePayload;
+  state: StateStore;
+  ownerEvm: Address;
+}): Promise<void> {
+  const { client, dep, mandate } = opts;
+  const src = opts.courierDir ?? "inbox";
+  const tmp = mkdtempSync(join(tmpdir(), "steward-dry-"));
+  if (existsSync(src)) {
+    for (const f of readdirSync(src).filter((n) => n.endsWith(".json"))) copyFileSync(join(src, f), join(tmp, f));
+  }
+  const inbox = opts.courierDir
+    ? new CourierInboxAdapter({
+        dir: tmp,
+        gate: dep.payGate,
+        chainId: BigInt(TESTNET.evmChainId),
+        vendorKey: onChainVendorKey(client),
+        memoPayments: onChainMemoPayments(client),
+        invoiceState: onChainInvoiceState(client, dep.payGate),
+      })
+    : new FileInboxAdapter(tmp);
+  const items = await inbox.listPending();
+  if (inbox instanceof CourierInboxAdapter) {
+    for (const r of inbox.rejected()) console.log(`  would refuse ${r.id}: ${r.code ? `${r.code}: ` : ""}${r.reason}`);
+  }
+  const readGate = createChainGateReader(client, dep.payGate);
+  const planner = new RuleBasedPlanner();
+  const now = Math.floor(Date.now() / 1000);
+  const payGateAgent = await client.readContract({ address: dep.payGate, abi: PAYGATE_ABI, functionName: "agent" });
+  for (const item of items) {
+    const inv = item.invoice;
+    const [gate, sig] = await Promise.all([
+      readGate(inv.vendor, inv.invoiceId),
+      verifyInvoiceOffChain({ client, chainId: BigInt(TESTNET.evmChainId), gate: dep.payGate, invoice: inv }),
+    ]);
+    const spent = opts.state.spentForMandate(mandate.mandateId);
+    const proposal = await planner.propose(inv, { mandate, mandateBudgetSpent: spent, gate, nowUnix: now });
+    const decision = clampDecision({
+      invoice: inv,
+      vendorSigValid: sig.valid,
+      mandate,
+      mandateBudgetSpent: spent,
+      gate,
+      agentLocallyPaused: opts.state.data.locallyPaused,
+      proposal,
+      nowUnix: now,
+    });
+    let sim = "not simulated (no on-chain call)";
+    if (decision.willExecuteOnChain && (decision.action === "pay" || decision.action === "queue")) {
+      const data = encodeFunctionData({
+        abi: PAYGATE_ABI,
+        functionName: decision.action,
+        args: [
+          {
+            vendor: inv.vendor,
+            payee: inv.payee,
+            token: inv.token,
+            amount: BigInt(inv.amount),
+            invoiceId: inv.invoiceId,
+            dueDate: BigInt(inv.dueDate),
+            memoHash: inv.memoHash,
+          },
+          inv.vendorSig,
+        ],
+      });
+      try {
+        await client.call({ account: payGateAgent, to: dep.payGate, data });
+        sim = `eth_call ${decision.action} from PayGate.agent() ${payGateAgent}: accepted`;
+      } catch (err) {
+        sim = `eth_call reverted: ${(err instanceof Error ? err.message : String(err)).split("\n")[0]}`;
+      }
+    }
+    console.log(
+      `  ${item.id}: ${inv.amount} base units, vendor ${inv.vendor}; sig ${sig.valid ? "valid" : `INVALID (${sig.reason})`}; gate balance ${gate.gateBalance}; planner ${proposal.action}; policy ${decision.code} (${decision.action}); ${sim}`,
+    );
+  }
+  console.log(`dry run: ${items.length} invoice(s) would be processed; nothing sent, nothing moved`);
+  rmSync(tmp, { recursive: true, force: true });
+}
+
+/** `--planner rule` forces the rule-based planner (no model call, whatever keys are set). */
+function plannerFor(args: string[]) {
+  const at = args.indexOf("--planner");
+  if (at < 0) return createDefaultPlanner();
+  const kind = args[at + 1];
+  if (kind === "rule") return new RuleBasedPlanner();
+  if (kind === "default") return createDefaultPlanner();
+  throw new Error(`--planner must be rule or default, got ${kind}`);
+}
+
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
   const ownerName = process.env.STEWARD_OWNER ?? "spike";
@@ -79,14 +182,18 @@ async function main(): Promise<void> {
         "Usage: npm run cli -- <command>",
         "  init                                      create owner/agent/vendor secrets if missing",
         "  register <name>                           register ML-DSA-87 + ML-KEM-1024 on testnet",
-        "  mandate <vendorEvm> <budgetBase> <perInv> create signed+sealed Mandate for agent",
+        "  mandate <vendorEvm[,vendorEvm…]> <budgetBase> <perInv> create signed+sealed Mandate for agent",
         "  vendor add <vendorEvm> <payout> <cap>     propose AddVendor on PayGate (ML-DSA PqAuth)",
         "  vendor exec <vendorEvm> <payout> <cap>    execute AddVendor after timelock",
         "  approve-queued <vendorEvm> <invoiceId>    owner ML-DSA approval of a queued invoice",
         "  pause | resume                            SIWQ off-chain agent pause/resume (no tx)",
         "  pause-gate | resume-gate                  on-chain PayGate.pause/unpause (ML-DSA PqAuth)",
         "  status                                    show PayGate, rules, and local agent state",
-        "  run [--courier <dir>]                     process inbox/ (or a Courier drop directory) once with StewardAgent",
+        "  run [--courier <dir>] [--planner rule] [--record <deployments/x.json>]",
+        "                                            process inbox/ (or a Courier drop directory) once with StewardAgent;",
+        "                                            --planner rule never calls a model; --record appends each tx hash for npm run evidence;",
+        "                                            --dry-run works on a copy of the directory: rule planner, policy and an eth_call of",
+        "                                            the agent's PayGate call; no transaction, no receipt, nothing moved",
       ].join("\n"),
     );
     return;
@@ -125,7 +232,7 @@ async function main(): Promise<void> {
       agentReceiptPubkeyHex: toHex(agent.pqc.publicKey),
       budgetTotal: budgetStr,
       maxPerInvoice: maxPerInvStr,
-      allowedVendors: [vendorAddr as Address],
+      allowedVendors: vendorAddr.split(",").map((v) => v.trim() as Address),
       payBeforeDueHours: 0,
       allowPastDue: false,
       issuedAt: now - 10,
@@ -374,7 +481,7 @@ async function main(): Promise<void> {
       agentAccount: agent,
       agentSealKeys: agentSeal,
       publicClient: client,
-      planner: createDefaultPlanner(),
+      planner: plannerFor(args),
       executor,
       state,
       receipts,
@@ -392,11 +499,38 @@ async function main(): Promise<void> {
             invoiceState: onChainInvoiceState(client, dep.payGate),
           })
         : undefined;
+    if (args.includes("--dry-run")) {
+      await dryRun({ args, courierDir: courierAt >= 0 ? (args[courierAt + 1] ?? "courier-inbox") : undefined, dep, client, mandate, state, ownerEvm: owner.evm as Address });
+      return;
+    }
     const out = await runner.drainInbox(courier ?? new FileInboxAdapter("inbox"), mandate);
     for (const r of courier?.rejected() ?? []) console.log(`  refused ${r.id}: ${r.code ? `${r.code}: ` : ""}${r.reason}`);
     console.log(`processed ${out.length} invoice(s) with planner ${out[0]?.body.planner ?? "-"}`);
     for (const r of out) {
       console.log(`  seq=${r.body.seq} action=${r.body.finalAction} code=${r.body.decisionCode} tx=${r.body.txHash ?? "-"}`);
+    }
+    const recordAt = args.indexOf("--record");
+    if (recordAt >= 0) {
+      const path = args[recordAt + 1];
+      if (!path || !/^deployments\/[a-z0-9-]+\.json$/.test(path) || !existsSync(path)) {
+        throw new Error("--record needs an existing deployments/<name>.json");
+      }
+      const doc = JSON.parse(readFileSync(path, "utf8")) as { transactions: { hash: string; tier: string; note: string }[] };
+      for (const r of out) {
+        if (!r.body.txHash) continue;
+        if (r.body.txStatus !== "confirmed" && r.body.txStatus !== "failed_execution") {
+          console.log(`  not recorded: ${r.body.txHash} has status ${r.body.txStatus}; check it by hand`);
+          continue;
+        }
+        const landed = r.body.txStatus === "confirmed";
+        doc.transactions.push({
+          hash: r.body.txHash,
+          tier: landed ? "pqc" : "refused",
+          note: `agent ${r.body.finalAction} ${r.body.decisionCode} via ${courier ? "Courier drop directory" : "file inbox"} (planner ${r.body.planner ?? "?"}, receipt seq ${r.body.seq})`,
+        });
+      }
+      writeFileSync(path, `${JSON.stringify(doc, null, 2)}\n`);
+      console.log(`recorded ${out.filter((r) => r.body.txHash).length} transaction(s) in ${path}`);
     }
     return;
   }

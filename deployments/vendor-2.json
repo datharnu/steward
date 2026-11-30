@@ -1,0 +1,73 @@
+{
+  "network": "qorechain-diana",
+  "evmChainId": 9800,
+  "purpose": "A second vendor onboarded on the deployed PayGate through the owner's timelocked, ML-DSA-87-signed AddVendor op.",
+  "payGate": "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05",
+  "vendor": {
+    "name": "steward-vendor-2",
+    "cosmos": "qor1kqf8gqec9wktyux6g6j8d7dnkcpgjjwnnam95r",
+    "evm": "0xb0127403382bAcB270dA46A476f9B3B6028949D3",
+    "payout": "0xb0127403382bAcB270dA46A476f9B3B6028949D3",
+    "perInvoiceCap": "5000"
+  },
+  "transactions": [
+    {
+      "hash": "8EEF4ACCFEC4C5AD3C0DC4BC57A9EE7A5ABB8F9DC236DC383271B5D5D753D7CE",
+      "tier": "pqc",
+      "note": "spike sends 400000 uqor to steward-vendor-2 for its key registration"
+    },
+    {
+      "hash": "6E24938D9756820A99C51BEC29BDF331F85E133B23312DC8E03FE8823A3B1834",
+      "tier": "enrollment",
+      "note": "steward-vendor-2 ML-DSA-87 registration with proof of possession"
+    },
+    {
+      "hash": "CFCF955AEE1A515F4F61E6D7A316051AF96B27C6AC2326B8A1D160FAEC934B29",
+      "tier": "pqc",
+      "note": "open spike's window (PayGate only) for AddVendor steward-vendor-2"
+    },
+    {
+      "hash": "0x35fdcf0f8d4d6d363e5895501aaa135087df64db9211728dfb74741db868fbc5",
+      "tier": "classical",
+      "note": "owner ML-DSA-87 propose AddVendor(steward-vendor-2, payout 0xb0127403382bAcB270dA46A476f9B3B6028949D3, cap 5000)"
+    },
+    {
+      "hash": "0xe2fb82e9e5be1cb96f3d53942b9f677060c0bae4c923e955455516c73c07d976",
+      "tier": "classical",
+      "note": "execute AddVendor(steward-vendor-2) after the 60 s timelock"
+    },
+    {
+      "hash": "F9C1788558F9F1830E644443F1788D811A1ED3AC9DEFA7D368EC7A8D2DFF4AF4",
+      "tier": "pqc",
+      "note": "close spike's AddVendor window"
+    },
+    {
+      "hash": "2E31BB833356A0BEFF36019165AA1561712854060228195F7A63871DDA636630",
+      "tier": "pqc",
+      "note": "agent queue OK_QUEUE to steward-vendor-2 (planner llm:openrouter:nvidia/nemotron-3.5-super-vl:free)"
+    },
+    {
+      "hash": "07EAF9AB21F001DF63A978B9BFA3590C72745A3A202512E509F44A04EBA7E747",
+      "tier": "pqc",
+      "note": "open spike's window (PayGate only) for the owner's approval of steward-llm-vendor2-1"
+    },
+    {
+      "hash": "0x8358fa5952794e5713eaa01ee350552e6968e81cca7e5ced105fa1688b66f765",
+      "tier": "classical",
+      "note": "owner ML-DSA-87 approveQueued of steward-llm-vendor2-1 (150 base units to steward-vendor-2)"
+    },
+    {
+      "hash": "EE5CE933A31B5AC6CD8FFBA1409DE015B14BB138A8BD935847FE2ACBAE405A65",
+      "tier": "pqc",
+      "note": "close spike's approval window"
+    }
+  ],
+  "opHash": "0x42ff584a79c4d66dace4288045a005abc014ccffc19f405333f0e28fe737a825",
+  "readBack": {
+    "active": true,
+    "payout": "0xb0127403382bAcB270dA46A476f9B3B6028949D3",
+    "perInvoiceCap": "5000",
+    "epoch": "1",
+    "pqcKey": "registered, ML-DSA-87, possession proven (pqcKeyStatus)"
+  }
+}

@@ -22,7 +22,7 @@ Teams want an AI agent to handle accounts payable, but an agent that holds a wal
 
 **Web.** `/jailbreak` runs the real model, the policy on live state and an `eth_call` of PayGate; `/gate` verifies a payment's signature live.
 
-**Testing.** 71 Foundry, 103 TypeScript; `npm run evidence` 50 passed, 0 failed.
+**Testing.** 71 Foundry, 111 TypeScript; `npm run evidence` 50 passed, 0 failed.
 
 **Limits.** A stolen vendor key can bill to its own payout up to the caps until paused; `/jailbreak` simulates and broadcasts nothing.
 

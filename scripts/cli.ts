@@ -9,7 +9,13 @@ import { fetchAuthenticators, fetchSpendingRules } from "@qorechain/sdk";
 import { TESTNET } from "haven-pq-kit";
 import { encodeFunctionData, hexToBytes, toHex, type Address, type Hex } from "viem";
 import { QoreChainExecutor, StateStore } from "../agent/executor.js";
-import { CourierInboxAdapter, FileInboxAdapter, onChainVendorKey } from "../agent/inbox.js";
+import {
+  CourierInboxAdapter,
+  FileInboxAdapter,
+  onChainInvoiceState,
+  onChainMemoPayments,
+  onChainVendorKey,
+} from "../agent/inbox.js";
 import { createDefaultPlanner } from "../agent/planner.js";
 import { ReceiptStore } from "../agent/receipt-store.js";
 import { AllowlistedRelayer } from "../agent/relayer.js";
@@ -382,10 +388,12 @@ async function main(): Promise<void> {
             gate: dep.payGate,
             chainId: BigInt(TESTNET.evmChainId),
             vendorKey: onChainVendorKey(client),
+            memoPayments: onChainMemoPayments(client),
+            invoiceState: onChainInvoiceState(client, dep.payGate),
           })
         : undefined;
     const out = await runner.drainInbox(courier ?? new FileInboxAdapter("inbox"), mandate);
-    for (const r of courier?.rejected() ?? []) console.log(`  refused ${r.id}: ${r.reason}`);
+    for (const r of courier?.rejected() ?? []) console.log(`  refused ${r.id}: ${r.code ? `${r.code}: ` : ""}${r.reason}`);
     console.log(`processed ${out.length} invoice(s) with planner ${out[0]?.body.planner ?? "-"}`);
     for (const r of out) {
       console.log(`  seq=${r.body.seq} action=${r.body.finalAction} code=${r.body.decisionCode} tx=${r.body.txHash ?? "-"}`);

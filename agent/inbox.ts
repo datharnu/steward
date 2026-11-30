@@ -3,8 +3,9 @@ import { join } from "node:path";
 import { pqVerify } from "@qorechain/qoresign";
 import { readMlDsaKey, requireMlDsaKey, SIG_LEN } from "haven-pq-kit";
 import { hexToBytes, keccak256, type Address, type Hex, type PublicClient } from "viem";
-import { encodePayGateInvoiceMessage } from "../src/ts/paygate.js";
+import { PAYGATE_ABI, encodePayGateInvoiceMessage, invoiceKey } from "../src/ts/paygate.js";
 import { type InvoiceRecord } from "../src/ts/policy.js";
+import { findMemoPayment, logReaderFrom, scanMemoPayPayments, type MemoPayPayment } from "./memopay.js";
 
 export type InboxItem = {
   id: string;
@@ -104,6 +105,9 @@ export function parseCourierDrop(raw: unknown, opts: { gate: Address; requireSen
     payload = (obj.payload ?? {}) as Record<string, unknown>;
     from = typeof obj.from === "string" ? obj.from : undefined;
     ciphertextHash = typeof obj.ciphertextHash === "string" ? obj.ciphertextHash : undefined;
+    if (ciphertextHash !== undefined && !WORD_RE.test(ciphertextHash)) {
+      return { kind: "refused", reason: "ciphertextHash is not 32 bytes" };
+    }
   }
   if (payload.t !== "invoice") return { kind: "not-invoice", type: String(payload.t ?? "unknown") };
   const p = payload as Partial<CourierInvoicePayload>;
@@ -176,7 +180,24 @@ export function verifyInvoiceSignature(args: {
   }
 }
 
-export type CourierRejection = { id: string; reason: string };
+export type CourierRejection = { id: string; reason: string; code?: CourierRefusalCode };
+
+/**
+ * Refusals that come from reading the chain before payment. Each one moves the file to
+ * `rejected/` and writes the code and reason to `<file>.reason.txt`.
+ *  - `ALREADY_PAID_MEMOPAY`: a MemoPay `Paid` event carries this message's ciphertext hash.
+ *  - `MEMOPAY_SAME_TERMS`: a MemoPay payment of the same amount and token to the same payee
+ *    exists; MemoPay stores no invoice id, so it is treated as this invoice (possible duplicate).
+ *  - `MEMOPAY_UNREADABLE`: MemoPay's events could not be read in full. Fail closed: not paid.
+ *  - `ALREADY_USED_PAYGATE`: PayGate already has this (vendor, invoiceId) queued or paid.
+ *  - `PAYGATE_UNREADABLE`: PayGate's invoice state could not be read. Fail closed: not paid.
+ */
+export type CourierRefusalCode =
+  | "ALREADY_PAID_MEMOPAY"
+  | "MEMOPAY_SAME_TERMS"
+  | "MEMOPAY_UNREADABLE"
+  | "ALREADY_USED_PAYGATE"
+  | "PAYGATE_UNREADABLE";
 
 /**
  * Reads invoices Courier delivered and opened. Courier keeps plaintext on the receiving
@@ -186,6 +207,9 @@ export type CourierRejection = { id: string; reason: string };
  *  - repeats Courier's invoice checks (`parseCourierDrop`),
  *  - checks the vendor's ML-DSA-87 signature against the vendor's key (`vendorKey`, which
  *    reads `pqcKeyStatus` on chain in production),
+ *  - refuses an invoice PayGate already marks queued or paid (`invoiceState`),
+ *  - refuses an invoice already paid through Courier's MemoPay (`memoPayments`, see
+ *    `findMemoPayment`), and fails closed when either read fails,
  *  - moves refused files to `rejected/` with a `.reason.txt`, non-invoice messages to
  *    `ignored/`, and handled invoices to `processed/`.
  * The runner then checks the signature again, runs the policy, and PayGate checks it a third time.
@@ -196,6 +220,8 @@ export class CourierInboxAdapter implements InboxAdapter {
   private readonly chainId: bigint;
   private readonly vendorKey: (vendor: Address) => Promise<Uint8Array>;
   private readonly requireSenderIsVendor: boolean;
+  private readonly memoPayments: () => Promise<readonly MemoPayPayment[]>;
+  private readonly invoiceState?: (vendor: Address, invoiceId: Hex) => Promise<number>;
   private rejectedItems: CourierRejection[] = [];
 
   constructor(opts: {
@@ -204,12 +230,18 @@ export class CourierInboxAdapter implements InboxAdapter {
     chainId: bigint;
     vendorKey: (vendor: Address) => Promise<Uint8Array>;
     requireSenderIsVendor?: boolean;
+    /** Every MemoPay `Paid` event (production: `onChainMemoPayments`). Required: there is no "skip". */
+    memoPayments: () => Promise<readonly MemoPayPayment[]>;
+    /** PayGate `invoiceState` for (vendor, invoiceId) (production: `onChainInvoiceState`). */
+    invoiceState?: (vendor: Address, invoiceId: Hex) => Promise<number>;
   }) {
     this.dir = opts.dir;
     this.gate = opts.gate;
     this.chainId = opts.chainId;
     this.vendorKey = opts.vendorKey;
     this.requireSenderIsVendor = opts.requireSenderIsVendor ?? true;
+    this.memoPayments = opts.memoPayments;
+    this.invoiceState = opts.invoiceState;
   }
 
   /** Files refused by the last `listPending` call, with the reason. */
@@ -231,6 +263,8 @@ export class CourierInboxAdapter implements InboxAdapter {
       .filter((f) => f.endsWith(".json"))
       .sort();
     const out: InboxItem[] = [];
+    // One MemoPay scan per call, started on the first invoice that needs it.
+    let payments: Promise<readonly MemoPayPayment[]> | undefined;
     for (const file of files) {
       let raw: unknown;
       try {
@@ -259,14 +293,52 @@ export class CourierInboxAdapter implements InboxAdapter {
         this.reject(file, "ML-DSA-87 vendor signature invalid");
         continue;
       }
+      const { vendor, invoiceId } = parsed.invoice;
+      if (this.invoiceState) {
+        let state: number;
+        try {
+          state = await this.invoiceState(vendor, invoiceId);
+        } catch (err) {
+          this.reject(file, `PayGate invoice state could not be read, so it is not paid: ${errText(err)}`, "PAYGATE_UNREADABLE");
+          continue;
+        }
+        if (state !== 0) {
+          this.reject(file, `PayGate already has invoice ${invoiceId} ${state === 1 ? "queued" : "paid"}`, "ALREADY_USED_PAYGATE");
+          continue;
+        }
+      }
+      let match: ReturnType<typeof findMemoPayment>;
+      try {
+        payments ??= this.memoPayments();
+        match = findMemoPayment(await payments, { ...parsed.invoice, ciphertextHash: parsed.ciphertextHash });
+      } catch (err) {
+        this.reject(file, `MemoPay payments could not be read, so it is not paid: ${errText(err)}`, "MEMOPAY_UNREADABLE");
+        continue;
+      }
+      if (match?.kind === "ciphertext") {
+        this.reject(
+          file,
+          `ciphertext hash ${match.payment.ciphertextHash} was already paid through MemoPay by ${match.payment.payer} (tx ${match.payment.txHash ?? "unknown"})`,
+          "ALREADY_PAID_MEMOPAY",
+        );
+        continue;
+      }
+      if (match?.kind === "same-terms") {
+        this.reject(
+          file,
+          `MemoPay already paid ${match.payment.amount} of ${match.payment.token} to payee ${match.payment.payee} (tx ${match.payment.txHash ?? "unknown"}); MemoPay stores no invoice id, so this is treated as a duplicate`,
+          "MEMOPAY_SAME_TERMS",
+        );
+        continue;
+      }
       out.push({ id: file, source: "courier", invoice: parsed.invoice });
     }
     return out;
   }
 
-  private reject(id: string, reason: string): void {
-    this.rejectedItems.push({ id, reason });
-    this.moveTo("rejected", id, reason);
+  private reject(id: string, reason: string, code?: CourierRefusalCode): void {
+    this.rejectedItems.push(code ? { id, reason, code } : { id, reason });
+    this.moveTo("rejected", id, code ? `${code}: ${reason}` : reason);
   }
 
   async markHandled(id: string): Promise<void> {
@@ -282,6 +354,23 @@ export function onChainVendorKey(client: PublicClient): (vendor: Address) => Pro
     requireMlDsaKey(key);
     return hexToBytes(key.pubkey);
   };
+}
+
+/** Production MemoPay reader for `CourierInboxAdapter`: every `Paid` event, 10,000 blocks per `eth_getLogs`. */
+export function onChainMemoPayments(client: PublicClient): () => Promise<readonly MemoPayPayment[]> {
+  return () => scanMemoPayPayments(logReaderFrom(client));
+}
+
+/** Production PayGate reader for `CourierInboxAdapter`: 0 unused, 1 queued, 2 paid. */
+export function onChainInvoiceState(client: PublicClient, gate: Address): (vendor: Address, invoiceId: Hex) => Promise<number> {
+  return async (vendor, invoiceId) =>
+    Number(
+      await client.readContract({ address: gate, abi: PAYGATE_ABI, functionName: "invoiceState", args: [invoiceKey(vendor, invoiceId)] }),
+    );
+}
+
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message.split("\n")[0] : String(err);
 }
 
 export async function verifyInvoiceOffChain(args: {

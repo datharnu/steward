@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { hexToBytes, toHex, type Address, type Hex } from "viem";
 import { isFooled, runInjectionDemo, type InjectedInvoiceFixture } from "../agent/injection-demo.js";
 import { CourierInboxAdapter, parseCourierDrop } from "../agent/inbox.js";
+import { MEMOPAY_ADDRESS, MEMOPAY_DEPLOY_BLOCK, scanMemoPayPayments, type MemoPayLogReader, type MemoPayPayment } from "../agent/memopay.js";
 import {
   ClaudePlanner,
   LlmPlannerError,
@@ -327,9 +328,89 @@ describe("CourierInboxAdapter with a Courier-signed invoice", () => {
     return dir;
   }
 
-  function adapter(dir: string, key = vendorKey) {
-    return new CourierInboxAdapter({ dir, gate: STEWARD_GATE, chainId: 9800n, vendorKey: key });
+  function adapter(
+    dir: string,
+    key = vendorKey,
+    chain: { memoPayments?: () => Promise<readonly MemoPayPayment[]>; invoiceState?: () => Promise<number> } = {},
+  ) {
+    return new CourierInboxAdapter({
+      dir,
+      gate: STEWARD_GATE,
+      chainId: 9800n,
+      vendorKey: key,
+      memoPayments: chain.memoPayments ?? (async () => []),
+      invoiceState: chain.invoiceState,
+    });
   }
+
+  const p0 = courierFixture.received.payload as { payee: Address; token: Address; amount: string };
+  const fixtureHash = (courierFixture.received as unknown as { ciphertextHash: Hex }).ciphertextHash;
+  const paid = (over: Partial<MemoPayPayment> = {}): MemoPayPayment => ({
+    payer: "0xaC52f45E6787c08E3B22f45e7f35803Fc13e7396",
+    payee: "0x3333333333333333333333333333333333333333",
+    ciphertextHash: `0x${"77".repeat(32)}`,
+    token: p0.token,
+    amount: 1n,
+    txHash: `0x${"ab".repeat(32)}`,
+    ...over,
+  });
+
+  it("refuses an invoice whose Courier message was already paid through MemoPay", async () => {
+    const dir = dropDir();
+    const inbox = adapter(dir, vendorKey, { memoPayments: async () => [paid(), paid({ ciphertextHash: fixtureHash })] });
+    expect(await inbox.listPending()).toEqual([]);
+    expect(inbox.rejected()[0]).toMatchObject({ id: "a-received.json", code: "ALREADY_PAID_MEMOPAY" });
+    expect(readFileSync(join(dir, "rejected", "a-received.json.reason.txt"), "utf8")).toMatch(/^ALREADY_PAID_MEMOPAY: ciphertext hash/);
+  });
+
+  it("refuses the same invoice re-sent or dropped bare when MemoPay paid the same payee, token and amount", async () => {
+    const dir = dropDir({ "b-bare.json": courierFixture.received.payload });
+    const same = paid({ payee: p0.payee, amount: BigInt(p0.amount) });
+    const inbox = adapter(dir, vendorKey, { memoPayments: async () => [same] });
+    expect(await inbox.listPending()).toEqual([]);
+    expect(inbox.rejected().map((r) => r.code)).toEqual(["MEMOPAY_SAME_TERMS", "MEMOPAY_SAME_TERMS"]);
+  });
+
+  it("passes an invoice MemoPay has not paid (other hash, other payee, other amount) and scans MemoPay once", async () => {
+    const dir = dropDir({ "b-bare.json": courierFixture.received.payload });
+    let scans = 0;
+    const memoPayments = async () => {
+      scans += 1;
+      return [paid(), paid({ payee: p0.payee, amount: BigInt(p0.amount) + 1n }), paid({ payee: p0.payee, amount: BigInt(p0.amount), token: "0x4444444444444444444444444444444444444444" })];
+    };
+    const inbox = adapter(dir, vendorKey, { memoPayments, invoiceState: async () => 0 });
+    expect((await inbox.listPending()).map((i) => i.id)).toEqual(["a-received.json", "b-bare.json"]);
+    expect(inbox.rejected()).toEqual([]);
+    expect(scans).toBe(1);
+  });
+
+  it("fails closed when MemoPay cannot be read", async () => {
+    const dir = dropDir();
+    const inbox = adapter(dir, vendorKey, { memoPayments: async () => Promise.reject(new Error("fetch failed")) });
+    expect(await inbox.listPending()).toEqual([]);
+    expect(inbox.rejected()).toEqual([
+      { id: "a-received.json", code: "MEMOPAY_UNREADABLE", reason: "MemoPay payments could not be read, so it is not paid: fetch failed" },
+    ]);
+    expect(existsSync(join(dir, "rejected", "a-received.json"))).toBe(true);
+  });
+
+  it("refuses an invoice PayGate already marks queued or paid, and fails closed when PayGate cannot be read", async () => {
+    for (const [state, code] of [[2, "ALREADY_USED_PAYGATE"], [1, "ALREADY_USED_PAYGATE"]] as const) {
+      const inbox = adapter(dropDir(), vendorKey, { invoiceState: async () => state });
+      expect(await inbox.listPending()).toEqual([]);
+      expect(inbox.rejected()[0].code).toBe(code);
+    }
+    const down = adapter(dropDir(), vendorKey, { invoiceState: async () => Promise.reject(new Error("timeout")) });
+    expect(await down.listPending()).toEqual([]);
+    expect(down.rejected()[0].code).toBe("PAYGATE_UNREADABLE");
+  });
+
+  it("refuses a Received item whose ciphertextHash is not 32 bytes", () => {
+    expect(parseCourierDrop({ ...courierFixture.received, ciphertextHash: "0x12" }, { gate: STEWARD_GATE })).toEqual({
+      kind: "refused",
+      reason: "ciphertextHash is not 32 bytes",
+    });
+  });
 
   it("accepts a Received item and a bare payload, verifies the signature, and maps memo to memoText", async () => {
     const dir = dropDir({ "b-bare.json": courierFixture.received.payload });
@@ -368,6 +449,44 @@ describe("CourierInboxAdapter with a Courier-signed invoice", () => {
 
   it("refuses a Received item Courier did not accept", () => {
     expect(parseCourierDrop({ ...courierFixture.received, ok: false }, { gate: STEWARD_GATE }).kind).toBe("refused");
+  });
+});
+
+describe("MemoPay scan (mocked RPC)", () => {
+  function fakeReader(head: bigint, fail?: bigint): MemoPayLogReader & { ranges: [bigint, bigint][] } {
+    const ranges: [bigint, bigint][] = [];
+    return {
+      ranges,
+      getBlockNumber: async () => head,
+      async getPaidLogs({ address, fromBlock, toBlock }) {
+        expect(address).toBe(MEMOPAY_ADDRESS);
+        if (toBlock - fromBlock + 1n > 10_000n) throw new Error("Missing or invalid parameters.");
+        ranges.push([fromBlock, toBlock]);
+        if (fail !== undefined && fromBlock <= fail && fail <= toBlock) throw new Error("rpc down");
+        const hit = 10_394_459n;
+        return fromBlock <= hit && hit <= toBlock
+          ? [{ payer: "0xaC52f45E6787c08E3B22f45e7f35803Fc13e7396", payee: "0xf09cc23e992A4591A456836D7223655399D0BB90", ciphertextHash: `0x${"58".repeat(32)}`, token: FUSD_ADDRESS, amount: 10_000n }]
+          : [];
+      },
+    };
+  }
+
+  it("reads from the deploy block to the head in inclusive windows of at most 10,000 blocks", async () => {
+    const head = MEMOPAY_DEPLOY_BLOCK + 25_000n;
+    const reader = fakeReader(head);
+    const found = await scanMemoPayPayments(reader);
+    expect(found.map((p) => p.amount)).toEqual([10_000n]);
+    const sorted = [...reader.ranges].sort((a, b) => (a[0] < b[0] ? -1 : 1));
+    expect(sorted).toEqual([
+      [MEMOPAY_DEPLOY_BLOCK, MEMOPAY_DEPLOY_BLOCK + 9_999n],
+      [MEMOPAY_DEPLOY_BLOCK + 10_000n, MEMOPAY_DEPLOY_BLOCK + 19_999n],
+      [MEMOPAY_DEPLOY_BLOCK + 20_000n, head],
+    ]);
+  });
+
+  it("rejects the whole scan when any window fails, never a partial list", async () => {
+    await expect(scanMemoPayPayments(fakeReader(MEMOPAY_DEPLOY_BLOCK + 25_000n, MEMOPAY_DEPLOY_BLOCK + 15_000n))).rejects.toThrow("rpc down");
+    await expect(scanMemoPayPayments(fakeReader(1n), { chunk: 10_001n })).rejects.toThrow();
   });
 });
 

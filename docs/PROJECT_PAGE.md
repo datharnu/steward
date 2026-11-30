@@ -22,7 +22,7 @@ Teams want an AI agent to handle accounts payable, but an agent that holds a wal
 
 **Web.** `/jailbreak` runs the real model, the policy on live state and an `eth_call` of PayGate; `/gate` verifies a payment's signature live.
 
-**Testing.** 71 Foundry, 116 TypeScript; `npm run evidence` 61 passed, 0 failed, plus the Courier delivery checks.
+**Testing.** 71 Foundry, 116 TypeScript; `npm run evidence` 63 passed, 0 failed, plus the Courier delivery checks.
 
 **Courier inbox.** On 30 November a real Courier exchange (Courier's own client and relay, keys read from chain, no transaction) delivered a vendor-signed invoice into Steward's drop directory, with an ML-DSA-87 delivery receipt from the owner's device (conversation `0x71f58ecbdb0e4c8f716b248568538e8327afc8e4fc040b8321cd686e2aa2db5e`, message `0xf44f3424a80d9b60f3f9e9bbdd471e645d5b8f670580fbe0a6d8316244a16280`). Steward's agent then paid it through the spending rule and `PayGate` (`0FF90DCE0C7BFB0E8BCD2ED9642C3EFDBDAFBB7C2D7865574F14091C497998E8`). **Second vendor.** `steward-vendor-2` was added through the timelocked, ML-DSA-87-signed `AddVendor` op (execute `0xe2fb82e9e5be1cb96f3d53942b9f677060c0bae4c923e955455516c73c07d976`). Nemotron planned its first invoice and chose to queue it ("Due date is approximately 1 day in the future, so schedule payment for the due date."); the owner released it with an ML-DSA-87 approval (`0x8358fa5952794e5713eaa01ee350552e6968e81cca7e5ced105fa1688b66f765`): the queue-and-approve path on a live LLM decision.
 
@@ -85,7 +85,7 @@ Network `qorechain-diana`, EVM chain ID 9800. List the agent's `qor1` so its own
 
 Same rows as the README [Proof table](https://github.com/datharnu/steward#proof-table).
 
-**How to open these.** The explorer starts on mainnet: if a link says "Transaction not found", press **Testnet** once in its header (it reloads the same page and remembers the choice). Each **JSON** link reads the same record straight from the Diana REST API and needs no switch. Most rows are Cosmos transactions (the agent's calls go through `MsgExecuteEVM`), so the explorer shows a refusal directly: "execution failed" with the chain's reason (in the JSON, the `abstractaccount_execution_failed` event), or "failed (code 10)" for the bank send. The `0x…` hashes are plain EVM transactions: the explorer indexes only the Cosmos transaction that carries them, so their **explorer** link opens that carrier (a different hash) and the **JSON** link finds it by the `0x` hash. `npm run evidence` re-checks all 61 items and the Courier delivery with no keys.
+**How to open these.** The explorer starts on mainnet: if a link says "Transaction not found", press **Testnet** once in its header (it reloads the same page and remembers the choice). Each **JSON** link reads the same record straight from the Diana REST API and needs no switch. Most rows are Cosmos transactions (the agent's calls go through `MsgExecuteEVM`), so the explorer shows a refusal directly: "execution failed" with the chain's reason (in the JSON, the `abstractaccount_execution_failed` event), or "failed (code 10)" for the bank send. The `0x…` hashes are plain EVM transactions: the explorer indexes only the Cosmos transaction that carries them, so their **explorer** link opens that carrier (a different hash) and the **JSON** link finds it by the `0x` hash. `npm run evidence` re-checks all 63 items and the Courier delivery with no keys.
 
 | What it proves | Full hash or address | Open |
 | --- | --- | --- |

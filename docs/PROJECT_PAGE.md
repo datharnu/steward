@@ -115,7 +115,7 @@ Live, with no wallet: https://steward-amber.vercel.app/jailbreak and https://ste
 
 - Repository (Apache-2.0): https://github.com/datharnu/steward
 - Live demo: https://steward-amber.vercel.app/jailbreak (attack the real AI clerk) · https://steward-amber.vercel.app/gate (Check the receipt, Check this payment) · https://steward-amber.vercel.app (home; also `/try`, `/vendor`)
-- Video (2:52): https://drive.google.com/file/d/1mUh-dda2ASZyrWBwMMkpk_qW5mIdrAT5/view
+- Video (2:52): https://drive.google.com/file/d/1iPt56XmPgHdxv7DprnfTefyR4Qd-rjBC/view
 - For judges:
   - Judge it in 5 minutes: https://github.com/datharnu/steward#judge-it-in-5-minutes
   - Jailbreak the clerk: https://github.com/datharnu/steward#jailbreak-the-clerk-live-page
@@ -132,4 +132,4 @@ Live, with no wallet: https://steward-amber.vercel.app/jailbreak and https://ste
 > Three models, same injected invoice: Claude Opus 5.5 and Nemotron flagged it, a 1.7B model was fooled, and `PayGate` refused its payment on chain (0 fUSD moved). Claude and Nemotron each then planned and paid a real invoice.
 > New: the agent has its own ML-DSA-87 key and its own scoped window, and the chain refused calls past its target, value, count and duration limits (24 Nov).
 > Attack the clerk yourself, no wallet: https://steward-amber.vercel.app/jailbreak (Nemotron/LFM free, Claude Opus 5.5 capped; policy + PayGate `eth_call`, fUSD moved 0) · `npm run evidence` 46/46
-> Repo: https://github.com/datharnu/steward · Video: https://drive.google.com/file/d/1mUh-dda2ASZyrWBwMMkpk_qW5mIdrAT5/view
+> Repo: https://github.com/datharnu/steward · Video: https://drive.google.com/file/d/1iPt56XmPgHdxv7DprnfTefyR4Qd-rjBC/view

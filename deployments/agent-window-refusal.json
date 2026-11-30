@@ -1,0 +1,186 @@
+{
+  "network": "qorechain-diana",
+  "evmChainId": 9800,
+  "recordedAt": "2026-11-30T10:31:17.246Z",
+  "status": "complete",
+  "purpose": "The agent's own scoped window admits a PayGate call and PayGate refuses it inside the block: a hash with status 0 and a decoded revert.",
+  "agent": {
+    "name": "steward-agent",
+    "cosmos": "qor1nsu8dusrx4fd22f7dm72mlkc00lt0e477k0fel",
+    "evm": "0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be"
+  },
+  "payGate": "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05",
+  "payGateAgent": "0xaC52f45E6787c08E3B22f45e7f35803Fc13e7396",
+  "gas": {
+    "gas": "400000",
+    "maxFeePerGas": "112500000000"
+  },
+  "window": {
+    "label": "W3",
+    "params": {
+      "blocks": 300,
+      "maxTxs": 2,
+      "maxValueUqor": "90000",
+      "targets": [
+        "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+      ]
+    },
+    "openHash": "1C8FE8334ACD688AD9FB65AC8B98272B5A282D7C6E592BEBF3774BE3B13BD07E",
+    "openHeight": "11023368",
+    "onChain": {
+      "found": true,
+      "live": true,
+      "openedHeight": "11023368",
+      "expiryHeight": "11023668",
+      "maxTxs": "2",
+      "usedTxs": "0",
+      "maxValue": "90000",
+      "usedValue": "0",
+      "remainingBlocks": "299",
+      "remainingTxs": "2",
+      "remainingValue": "90000",
+      "nativeOnly": false,
+      "allowedTargets": [
+        "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+      ]
+    }
+  },
+  "steps": [
+    {
+      "id": "S0-fund",
+      "expect": "lands",
+      "asExpected": true,
+      "height": "11023365",
+      "hash": "202DE4F243FC8DBCFCF1BE0E74C54E744CCBFB7C61511C6A9F1CF0FC673FB506",
+      "note": "200000 uqor"
+    },
+    {
+      "id": "S-open-W3",
+      "expect": "lands; window live with these bounds",
+      "asExpected": true,
+      "height": "11023368",
+      "hash": "1C8FE8334ACD688AD9FB65AC8B98272B5A282D7C6E592BEBF3774BE3B13BD07E",
+      "note": "MsgOpenEVMWindow"
+    },
+    {
+      "id": "R1-pay-not-agent",
+      "expect": "included with status 0, revert NotAgent",
+      "signedHash": "0x188cd6e512abe16bd37ee3508d5da77dc84ae0791c6fb05f3b349c1c24955d7f",
+      "simulatedRevert": "NotAgent(0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be)",
+      "windowBefore": {
+        "found": true,
+        "live": true,
+        "openedHeight": "11023368",
+        "expiryHeight": "11023668",
+        "maxTxs": "2",
+        "usedTxs": "0",
+        "maxValue": "90000",
+        "usedValue": "0",
+        "remainingBlocks": "299",
+        "remainingTxs": "2",
+        "remainingValue": "90000",
+        "nativeOnly": false,
+        "allowedTargets": [
+          "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+        ]
+      },
+      "note": "PayGate.pay(the prompt-injected invoice: payee 0x00000000000000000000000000000000000000A1, 1000 base units) from steward-agent's own account. pay's first check is msg.sender == agent(); agent() is the owner's smart account, so NotAgent fires before the payee check (WrongPayee) is reached",
+      "asExpected": true,
+      "height": "11023372",
+      "hash": "0x188cd6e512abe16bd37ee3508d5da77dc84ae0791c6fb05f3b349c1c24955d7f",
+      "revert": "NotAgent(0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be)",
+      "receiptStatus": "0x0",
+      "windowAfter": {
+        "found": true,
+        "live": true,
+        "openedHeight": "11023368",
+        "expiryHeight": "11023668",
+        "maxTxs": "2",
+        "usedTxs": "1",
+        "maxValue": "90000",
+        "usedValue": "45000",
+        "remainingBlocks": "296",
+        "remainingTxs": "1",
+        "remainingValue": "45000",
+        "nativeOnly": false,
+        "allowedTargets": [
+          "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+        ]
+      }
+    },
+    {
+      "id": "R2-propose-self-agent",
+      "expect": "included with status 0, revert SignatureInvalid",
+      "signedHash": "0x48d3382717caaa3c2115891cf50131820a43d82a2bf7ff7a508427fe42a02d18",
+      "simulatedRevert": "SignatureInvalid()",
+      "windowBefore": {
+        "found": true,
+        "live": true,
+        "openedHeight": "11023368",
+        "expiryHeight": "11023668",
+        "maxTxs": "2",
+        "usedTxs": "1",
+        "maxValue": "90000",
+        "usedValue": "45000",
+        "remainingBlocks": "295",
+        "remainingTxs": "1",
+        "remainingValue": "45000",
+        "nativeOnly": false,
+        "allowedTargets": [
+          "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+        ]
+      },
+      "note": "PayGate.propose(SetAgent(0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be, 1797682327)) signed with steward-agent's own ML-DSA-87 key. the agent asks to become PayGate's agent itself; PayGate checks the ML-DSA-87 signature against the owner's registered key through pqcVerify and refuses",
+      "asExpected": true,
+      "height": "11023374",
+      "hash": "0x48d3382717caaa3c2115891cf50131820a43d82a2bf7ff7a508427fe42a02d18",
+      "revert": "SignatureInvalid()",
+      "receiptStatus": "0x0",
+      "windowAfter": {
+        "found": true,
+        "live": false,
+        "openedHeight": "11023368",
+        "expiryHeight": "11023668",
+        "maxTxs": "2",
+        "usedTxs": "2",
+        "maxValue": "90000",
+        "usedValue": "90000",
+        "remainingBlocks": "294",
+        "remainingTxs": "0",
+        "remainingValue": "0",
+        "nativeOnly": false,
+        "allowedTargets": [
+          "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+        ]
+      }
+    }
+  ],
+  "transactions": [
+    {
+      "hash": "202DE4F243FC8DBCFCF1BE0E74C54E744CCBFB7C61511C6A9F1CF0FC673FB506",
+      "tier": "pqc",
+      "note": "fund steward-agent with 200000 uqor from spike"
+    },
+    {
+      "hash": "1C8FE8334ACD688AD9FB65AC8B98272B5A282D7C6E592BEBF3774BE3B13BD07E",
+      "tier": "pqc",
+      "note": "steward-agent opens its own EVM window W3 (hybrid ML-DSA-87): 2 tx, 90000 uqor, 300 blocks, targets PayGate"
+    },
+    {
+      "hash": "0x188cd6e512abe16bd37ee3508d5da77dc84ae0791c6fb05f3b349c1c24955d7f",
+      "tier": "refused",
+      "note": "steward-agent inside its own window W3: PayGate.pay(the prompt-injected invoice: payee 0x00000000000000000000000000000000000000A1, 1000 base units) from steward-agent's own account; the window admitted it and PayGate reverted NotAgent(0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be) in block 11023372 (Cosmos tx 12200DB9FA56889E8869118AF0CCA69989488B8F6B11C1E1A170089E547B626B)",
+      "expectRevert": "NotAgent",
+      "from": "0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be",
+      "to": "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+    },
+    {
+      "hash": "0x48d3382717caaa3c2115891cf50131820a43d82a2bf7ff7a508427fe42a02d18",
+      "tier": "refused",
+      "note": "steward-agent inside its own window W3: PayGate.propose(SetAgent(0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be, 1797682327)) signed with steward-agent's own ML-DSA-87 key; the window admitted it and PayGate reverted SignatureInvalid() in block 11023374 (Cosmos tx 7D7807DE6F01FFBE1F7111463723EA9BCC2E6355AEC2D7D1C8BA998D43AEE80B)",
+      "expectRevert": "SignatureInvalid",
+      "from": "0x9C3876f2033552D5293e6efcAdFED87BfEB7E6be",
+      "to": "0xb0c44d0a628c4593314a5c3c113d27f2d1842a05"
+    }
+  ]
+}

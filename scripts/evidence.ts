@@ -1,19 +1,23 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { TOOLS, toolContext } from "@qorechain/mcp";
+import { TESTNET } from "haven-pq-kit";
+import { checkEvmRefusal } from "./lib/window-refusal.js";
 
 /**
  * Re-checks every recorded testnet hash in `deployments/*.json` through `@qorechain/mcp`:
  * - `pqc`: hybrid-signed transaction, succeeded, and ML-DSA-87 layer verified.
  * - `enrollment`: classically signed ML-DSA registration.
  * - `classical`: EVM-lane transaction inside a scoped window.
- * - `refused`: expected on-chain refusal (code != 0 or `execution_failures` present).
+ * - `refused`: expected on-chain refusal (code != 0 or `execution_failures` present). An EVM-lane
+ *   refusal (0x hash) is committed with Cosmos code 0, so it is checked through its receipt instead:
+ *   status 0, and the recorded PayGate revert, sender and target (deployments/agent-window-refusal.json).
  * `noHashRefusals` (deployments/agent-window.json) are refusals the node made at broadcast: they
  * have no hash, so they are printed with the recorded error text and are not counted or re-checked.
  */
 type Tier = "pqc" | "enrollment" | "classical" | "refused";
 
-type Entry = { hash: string; tier: Tier; note: string };
+type Entry = { hash: string; tier: Tier; note: string; expectRevert?: string; from?: string; to?: string };
 type NoHashRefusal = {
   step: string;
   limit: string;
@@ -25,7 +29,13 @@ type DeploymentFile = { network: string; transactions: Entry[]; noHashRefusals?:
 type Unrecheckable = { file: string; refusal: NoHashRefusal };
 type Row = { file: string; hash: string; tier: Tier; ok: boolean; detail: string; note: string };
 
-type TransactionResult = { success: boolean; failure?: unknown; execution_failures?: unknown[] };
+type TransactionResult = {
+  hash: string;
+  success: boolean;
+  failure?: unknown;
+  execution_failures?: unknown[];
+  security?: { tier: string };
+};
 type PqStatusResult = {
   transaction_status: {
     tier: string;
@@ -49,6 +59,11 @@ async function check(file: string, entry: Entry): Promise<Row> {
   try {
     const tx = (await getTransaction.handler({ network: "testnet", hash: entry.hash }, ctx)) as TransactionResult;
     const refused = (tx.execution_failures?.length ?? 0) > 0;
+    if (entry.tier === "refused" && /^0x/i.test(entry.hash)) {
+      const evm = await checkEvmRefusal(entry, { evmRpc: TESTNET.evmRpc, rest: TESTNET.rest, nativeHash: tx.hash });
+      const lane = tx.security?.tier ?? "?";
+      return { ...row, ok: evm.ok && lane === "classical", detail: `tier=${lane} ${evm.detail}` };
+    }
     if (entry.tier === "refused") {
       const ok = tx.success === false || refused;
       return { ...row, ok, detail: `success=${String(tx.success)} execFailures=${tx.execution_failures?.length ?? 0}` };

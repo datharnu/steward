@@ -1,6 +1,6 @@
 # Steward: project page (build.qorechain.io)
 
-Form-ready text for the project page, in the order of the form. Every address, hash and count below is copied from `README.md`, `docs/kits.md` and `deployments/*.json` (`paygate.json`, `spikes.json`, `agent-window.json`, `agent-window-refusal.json`, `courier-delivery.json`, `vendor-2.json`; checked 1 December 2026). Track: **Post-Quantum AI Agents**.
+Form-ready text for the project page, in the order of the form. Every address, hash and count below is copied from `README.md`, `docs/EVIDENCE.md`, `docs/kits.md` and `deployments/*.json` (`paygate.json`, `spikes.json`, `agent-window.json`, `agent-window-refusal.json`, `courier-delivery.json`, `vendor-2.json`; checked 1 December 2026). Track: **Post-Quantum AI Agents**.
 
 ## 1. Project name and tagline
 
@@ -28,7 +28,7 @@ Teams want an AI agent to handle accounts payable, but an agent that holds a wal
 
 **Limits.** A stolen vendor key can bill to its own payout up to the caps until paused; `/jailbreak` simulates and broadcasts nothing. The Courier relay in the recorded delivery ran locally (127.0.0.1).
 
-README: "Judge it in 5 minutes", "Where the PQC checks are (for jurors)", "Credits".
+README: "Check it in 2 minutes", "Where the PQC checks are (for jurors)", "Credits".
 
 ## 4. Kits & SDKs to tick
 
@@ -83,7 +83,7 @@ Network `qorechain-diana`, EVM chain ID 9800. List the agent's `qor1` so its own
 
 ### Key transactions
 
-Same rows as the README [Proof table](https://github.com/datharnu/steward#proof-table).
+Same rows as the README [Proof table](https://github.com/datharnu/steward#proof-table) and its [continuation](https://github.com/datharnu/steward/blob/main/docs/EVIDENCE.md#proof-table-more-rows) in `docs/EVIDENCE.md`.
 
 **How to open these.** The explorer starts on mainnet: if a link says "Transaction not found", press **Testnet** once in its header (it reloads the same page and remembers the choice). Each **JSON** link reads the same record straight from the Diana REST API and needs no switch. Most rows are Cosmos transactions (the agent's calls go through `MsgExecuteEVM`), so the explorer shows a refusal directly: "execution failed" with the chain's reason (in the JSON, the `abstractaccount_execution_failed` event), or "failed (code 10)" for the bank send. The `0x…` hashes are plain EVM transactions: the explorer indexes only the Cosmos transaction that carries them, so their **explorer** link opens that carrier (a different hash) and the **JSON** link finds it by the `0x` hash. `npm run evidence` re-checks all 63 items and the Courier delivery with no keys.
 
@@ -118,10 +118,11 @@ Live, with no wallet: https://steward-amber.vercel.app/jailbreak and https://ste
 - Live demo: https://steward-amber.vercel.app/jailbreak (attack the real AI clerk) · https://steward-amber.vercel.app/gate (Check the receipt, Check this payment) · https://steward-amber.vercel.app (home; also `/try`, `/vendor`)
 - Video (2:52): https://drive.google.com/file/d/1iPt56XmPgHdxv7DprnfTefyR4Qd-rjBC/view
 - For judges:
-  - Judge it in 5 minutes: https://github.com/datharnu/steward#judge-it-in-5-minutes
+  - Check it in 2 minutes: https://github.com/datharnu/steward#check-it-in-2-minutes
   - Jailbreak the clerk: https://github.com/datharnu/steward#jailbreak-the-clerk-live-page
   - Real-model runs: https://github.com/datharnu/steward#real-model-runs-23-november-2026
-  - Agent window: https://github.com/datharnu/steward#evidence-agent-window
+  - Agent window: https://github.com/datharnu/steward/blob/main/docs/EVIDENCE.md#evidence-agent-window
+  - Detailed evidence: https://github.com/datharnu/steward/blob/main/docs/EVIDENCE.md
   - Where the PQC checks are: https://github.com/datharnu/steward#where-the-pqc-checks-are-for-jurors
   - Judging rubric: https://github.com/datharnu/steward#judging-rubric-official-weights
   - Credits: https://github.com/datharnu/steward#credits

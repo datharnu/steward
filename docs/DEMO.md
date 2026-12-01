@@ -26,6 +26,8 @@ The chain's event for a reverted agent call says `execution reverted: evm transa
 
 ## The video, shot by shot (2 min 50 s)
 
+This is the original shot list, written before filming. The published [demo video](https://drive.google.com/file/d/1iPt56XmPgHdxv7DprnfTefyR4Qd-rjBC/view) runs 2:52 and, since 30 November 2026, includes an unedited recording of the live `/jailbreak` page. `npm run evidence` now prints 63 passed, 0 failed (plus 4 Courier → Steward checks), not the 37 shown in the last shot.
+
 | Time | Screen | Voice |
 | --- | --- | --- |
 | 0:00–0:15 | Homepage, the headline and the four layers | "This is Steward. An AI clerk pays invoices, and it can't pay anyone the owner didn't approve. Two layers hold on chain. It proves who was paid, not that the work was done." |
